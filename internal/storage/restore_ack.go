@@ -194,5 +194,14 @@ func invalidateHistoricalExecution(db *sql.DB, receipt *RestoreAcknowledgment) e
 	if err=tx.QueryRow("SELECT COUNT(*) FROM suspended").Scan(&receipt.DiscardedCheckpoints);
 		err!=nil{return err}
 	if _,err=tx.Exec("DELETE FROM suspended");err!=nil{return err}
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version >= 10 {
+		if _, err := tx.Exec("UPDATE project_leases SET expires_ns = 0 WHERE expires_ns > 0"); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }

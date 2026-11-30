@@ -15,6 +15,9 @@ func (c *Config) validatePublishedUpstream(surface Surface) error {
 	if !exists {
 		return fail("undefined upstream")
 	}
+	if u.TLSSPKISHA256 != "" {
+		return fail("pinned TLS upstreams require curated tools")
+	}
 	if len(surface.Tools)+len(surface.Resources)+len(surface.Prompts) != 0 {
 		return fail("upstream publication cannot include local tools, resources or prompts")
 	}

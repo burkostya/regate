@@ -60,8 +60,15 @@ type Conn struct {
 }
 
 func NewConn(endpoint, tokenEnv string, timeout time.Duration) *Conn {
-	client := netguard.Client(timeout)
-	client.Transport = credentialTransport{base: client.Transport, tokenEnv: tokenEnv}
+	return connWithClient(endpoint, tokenEnv, timeout, netguard.Client(timeout), false)
+}
+
+func NewPinnedConn(endpoint, tokenEnv string, timeout time.Duration, pin string) *Conn {
+	return connWithClient(endpoint, tokenEnv, timeout, netguard.PinnedClient(timeout, pin), tokenEnv != "")
+}
+
+func connWithClient(endpoint, tokenEnv string, timeout time.Duration, client *http.Client, requireToken bool) *Conn {
+	client.Transport = credentialTransport{base: client.Transport, tokenEnv: tokenEnv, requireToken: requireToken}
 	return &Conn{URL: endpoint, AuthEnv: tokenEnv, Timeout: timeout, Client: client}
 }
 
@@ -81,6 +88,7 @@ type credentialTransport struct {
 	base http.RoundTripper
 	tokenEnv string
     staticToken string
+    requireToken bool
 }
 
 func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -108,6 +116,8 @@ func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error
     } else if t.tokenEnv != "" {
 		if token := os.Getenv(t.tokenEnv); token != "" {
 			clone.Header.Set("Authorization", "Bearer "+token)
+		} else if t.requireToken {
+			return nil, errors.New("pinned upstream credential unavailable")
 		}
 	}
 	response, err := t.base.RoundTrip(clone)

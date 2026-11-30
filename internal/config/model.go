@@ -53,6 +53,7 @@ type Upstream struct {
     OAuthAudience string `json:"oauth_audience,omitempty"`
     OAuthScopes []string `json:"oauth_scopes,omitempty"`
 	ToolSchemaPins map[string]string `json:"tool_schema_pins,omitempty"`
+	TLSSPKISHA256 string `json:"tls_spki_sha256,omitempty"`
 }
 type Hook struct {
 	Name      string `json:"name"`
@@ -111,6 +112,7 @@ type Surface struct {
 	DeriveRules bool `json:"derive_rules,omitempty"`
 	DeriveSessionHeaders []string `json:"derive_session_headers,omitempty"`
 	DeriveSessionMetaKeys []string `json:"derive_session_meta_keys,omitempty"`
+	RegistrarTokenEnv string `json:"registrar_token_env,omitempty"`
 	Name      string     `json:"name"`
 	Path      string     `json:"path"`
 	Upstream       string     `json:"upstream,omitempty"`
@@ -253,6 +255,10 @@ func Decode(src string) (*Config, error) {
 		case "upstream":
 			u := Upstream{Name:name,URL:b.String("url"),AuthEnv:b.String("auth_env"),TimeoutMS:b.Int("timeout_ms",15000),
                 TrustLevel:b.String("trust_level"),OAuthExchange:b.String("oauth_exchange"),OAuthAudience:b.String("oauth_audience"),OAuthScopes:stringList(b.Attrs["oauth_scopes"])}
+			u.TLSSPKISHA256 = b.String("tls_spki_sha256")
+			if _, declared := b.Attrs["tls_spki_sha256"]; declared && u.TLSSPKISHA256 == "" {
+				return nil, fmt.Errorf("upstream %s: tls_spki_sha256 cannot be empty", name)
+			}
 			if raw, present := b.Attrs["tool_schema_pins"].(map[string]any); present {
 				u.ToolSchemaPins, err = decodeToolSchemaPins(raw)
 				if err != nil {
@@ -308,6 +314,7 @@ func Decode(src string) (*Config, error) {
 			c.Pipelines[name] = p
 		case "surface":
 			s := Surface{Name:name,Path:b.String("path"),OAuth:b.String("oauth"),RequiredScopes:stringList(b.Attrs["required_scopes"])}
+			s.RegistrarTokenEnv = b.String("registrar_token_env")
 			s.Upstream = b.String("upstream")
 			s.Auth = b.String("auth")
 			s.DeriveRules = b.Bool("derive_rules", false)
@@ -317,7 +324,7 @@ func Decode(src string) (*Config, error) {
 			if _, declared := b.Attrs["path"]; !declared && s.Upstream != "" {
 				s.Path = "/mcp/" + name
 			}
-			for _, key := range []string{"upstream", "auth", "bearer_token_env"} {
+			for _, key := range []string{"upstream", "auth", "bearer_token_env", "registrar_token_env"} {
 				if v, declared := b.Attrs[key]; declared && v == "" {
 					return nil, fmt.Errorf("surface %s: %s cannot be empty", name, key)
 				}
@@ -409,6 +416,9 @@ func (c *Config) Validate() error {
     if c.MaxActiveTasks<1 || c.MaxActiveTasks>1024 {
         return fmt.Errorf("regate max_active_tasks must be between 1 and 1024")
     }
+	if err := c.validateProjectSlots(); err != nil {
+		return err
+	}
 	paths := map[string]bool{}
     for name,provider := range c.OAuth {
         if provider.Issuer=="" || provider.Audience=="" {return fmt.Errorf("oauth %s: issuer and audience required",name)}
@@ -831,8 +841,8 @@ func (c *Config) Validate() error {
 			}
 			continue
 		}
-		if s.Auth != "" || s.BearerTokenEnv != "" {
-			return fmt.Errorf("surface %s: auth and bearer_token_env require upstream publication", name)
+		if !s.IsProjectSlot() && (s.Auth != "" || s.BearerTokenEnv != "") {
+			return fmt.Errorf("surface %s: auth and bearer_token_env require upstream publication or a project slot", name)
 		}
 		names := map[string]bool{}
 		for _, t := range s.Tools {

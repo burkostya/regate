@@ -116,7 +116,14 @@ func (m *inboundMCP) handle(s *Service, w http.ResponseWriter, r *http.Request, 
         return
     }
     surface := ep.surface
+    project := false
     if !admin {
+        slot := ep.config.Surfaces[surface]
+        project = slot.IsProjectSlot()
+        if project && slot.Path != r.URL.EscapedPath() {
+            http.NotFound(w, r)
+            return
+        }
         if ep.verifier!=nil {
             p,err:=ep.verifier.Verify(r.Context(),bearer(r))
             if err!=nil {
@@ -136,10 +143,18 @@ func (m *inboundMCP) handle(s *Service, w http.ResponseWriter, r *http.Request, 
             r=r.WithContext(identity.WithSubjectToken(verified,bearer(r)))
         } else if ep.proxy != nil {
             if !ep.proxy.authorize(w, r) { return }
-        } else if !s.authorize(r,false) {
+        } else if !s.authorizeSurface(r, slot) {
             w.Header().Set("WWW-Authenticate", "Bearer")
             http.Error(w,"unauthorized",http.StatusUnauthorized)
             return
+        }
+        if project {
+            lease, err := s.Store.ProjectLease(r.Context(), surface, *ep.revision)
+            if err != nil || !lease.Active {
+                w.Header().Set("Cache-Control", "no-store")
+                http.Error(w, "project backend unavailable", http.StatusServiceUnavailable)
+                return
+            }
         }
     }
     if ep.proxy != nil {
@@ -176,7 +191,7 @@ func (m *inboundMCP) handle(s *Service, w http.ResponseWriter, r *http.Request, 
                 s.mcp(w, r, surface, admin)
                 return
             }
-            if version == "2026-07-28" && !admin && q.Method == "tools/call" && supportsTasks(q.Params) {
+            if version == "2026-07-28" && !admin && !project && q.Method == "tools/call" && supportsTasks(q.Params) {
                 // The compatibility branch must not bypass the mandatory
                 // 2026-07-28 standard header checks enforced by the SDK.
                 name := str(q.Params, "name")
@@ -269,10 +284,13 @@ func newInboundEndpoint(s *Service, cfg *config.Config, revision *string, surfac
         Resources: &sdk.ResourceCapabilities{ListChanged: true},
         Prompts: &sdk.PromptCapabilities{ListChanged: true},
     }
-    caps.AddExtension("io.modelcontextprotocol/tasks", nil)
+    project := !admin && surf.IsProjectSlot()
+    if !project {
+        caps.AddExtension("io.modelcontextprotocol/tasks", nil)
+    }
     if admin { caps.AddExtension("io.modelcontextprotocol/skills", nil) }
     srv := sdk.NewServer(&sdk.Implementation{Name:"regate", Version:"0.1.0"},
-        &sdk.ServerOptions{Instructions:discoveryInstructions(admin), Capabilities:caps, PageSize:128})
+        &sdk.ServerOptions{Instructions:discoveryInstructions(admin, project), Capabilities:caps, PageSize:128})
     ep.server = srv
     if !admin {
         ep.requiredScopes=surf.RequiredScopes
@@ -338,7 +356,7 @@ func newInboundEndpoint(s *Service, cfg *config.Config, revision *string, surfac
                     out, err = s.Engine.Run(ctx, *revision, cfg, surface, name, args, false)
                 }
                 result := outcomeResult(out, err)
-                if ep.verifier!=nil && err!=nil {
+                if (ep.verifier != nil || project) && err != nil {
                     result=map[string]any{"content":[]any{map[string]any{"type":"text","text":"operation failed"}},"isError":true}
                 }
                 if scrubbed, ok := engine.MaskPublishedResult(surf, tool, result).(map[string]any); ok {
@@ -403,7 +421,9 @@ func newInboundEndpoint(s *Service, cfg *config.Config, revision *string, surfac
 			ep.notifyPrompts = func() { srv.AddPrompt(descriptor, handler) }
 		}
 	}
-    if err := registerTaskMethods(srv, s, surface, admin); err != nil { return nil, err }
+    if !project {
+        if err := registerTaskMethods(srv, s, surface, admin); err != nil { return nil, err }
+    }
     ep.handler = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
         &sdk.StreamableHTTPOptions{Stateless:true, JSONResponse:true, MaxRequestBodyBytes:4<<20, PropagateRequestCancellation:true})
     return ep, nil

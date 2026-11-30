@@ -32,6 +32,7 @@ func (s *Service) Handler() http.Handler {
 		reply(w, http.StatusOK, map[string]any{"ok": true})
 	})
     mux.HandleFunc("/.well-known/oauth-protected-resource/",s.oauthResourceMetadata)
+	mux.HandleFunc(projectLeasePrefix, s.projectLease)
 	mux.Handle("/api/", s.requireAdmin(http.HandlerFunc(s.api)))
 	mux.Handle("/mcp/admin", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.inbound.handle(s, w, r, true) })))
 	mux.HandleFunc("/mcp/", func(w http.ResponseWriter, r *http.Request) {
@@ -343,7 +344,13 @@ func (s *Service) dispatchMCP(ctx context.Context, surface string, admin bool, m
 	cfg, rev := s.Current()
 	switch method {
 	case "server/discover":
-		return map[string]any{"supportedVersions": []string{mcp.Protocol, mcp.LegacyProtocol}, "serverInfo": map[string]any{"name": "regate", "version": "0.1.0"}, "capabilities": discoveryCaps(admin), "instructions": discoveryInstructions(admin)}, nil
+		project := !admin && cfg.Surfaces[surface].IsProjectSlot()
+		return map[string]any{
+			"supportedVersions": []string{mcp.Protocol, mcp.LegacyProtocol},
+			"serverInfo":        map[string]any{"name": "regate", "version": "0.1.0"},
+			"capabilities":      discoveryCaps(admin, project),
+			"instructions":      discoveryInstructions(admin, project),
+		}, nil
 	case "initialize":
 		return map[string]any{"protocolVersion": mcp.LegacyProtocol, "serverInfo": map[string]any{"name": "regate", "version": "0.1.0"}, "capabilities": map[string]any{"tools": map[string]any{"listChanged": true}, "resources": map[string]any{}, "prompts": map[string]any{}}, "instructions": "Regate HTTP MCP gateway"}, nil
 	case "tools/list":
@@ -484,16 +491,21 @@ func supportsTasks(params map[string]any) bool {
 	_, ok := ext["io.modelcontextprotocol/tasks"]
 	return ok
 }
-func discoveryCaps(admin bool) map[string]any {
+func discoveryCaps(admin, project bool) map[string]any {
 	caps := map[string]any{"tools": map[string]any{"listChanged": true}, "resources": map[string]any{"listChanged": true}, "prompts": map[string]any{"listChanged": true}, "extensions": map[string]any{"io.modelcontextprotocol/tasks": map[string]any{}}}
-	if admin {
+	if project {
+		delete(caps, "extensions")
+	} else if admin {
 		caps["extensions"].(map[string]any)["io.modelcontextprotocol/skills"] = map[string]any{}
 	}
 	return caps
 }
-func discoveryInstructions(admin bool) string {
+func discoveryInstructions(admin, project bool) string {
 	if admin {
 		return "Regate management MCP. Discover instructions via skill://regate-config/SKILL.md and skill://regate-authoring/SKILL.md. Follow draft -> validate -> diff -> test -> activate."
+	}
+	if project {
+		return "Regate project MCP surface. Tool calls are synchronous."
 	}
 	return "Regate virtual MCP surface. Tool calls may use tasks when the client supports the tasks extension."
 }

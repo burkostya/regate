@@ -5,6 +5,9 @@ package netguard
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -134,9 +137,15 @@ func guardedDial(ctx context.Context, network, address string, lookup lookupFunc
 	return nil, fmt.Errorf("dial %s: %w", host, last)
 }
 
-type outboundTransport struct{ inner http.RoundTripper }
+type outboundTransport struct {
+	inner      http.RoundTripper
+	requireTLS bool
+}
 
 func (t outboundTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.requireTLS && req.URL.Scheme != "https" {
+		return nil, errors.New("pinned upstream requires HTTPS")
+	}
 	if err := ValidateURL(req.URL.String()); err != nil {
 		return nil, err
 	}
@@ -146,18 +155,43 @@ func (t outboundTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // Client constructs an outbound client that pins validated DNS results at
 // connection time and rejects redirects. Hostname and TLS SNI remain unchanged.
 func Client(timeout time.Duration) *http.Client {
-	return newClient(timeout, 0)
+	return newClient(timeout, 0, nil)
 }
 
 // StreamingClient bounds the wait for headers while leaving stream lifetime
 // to the caller's request context.
 func StreamingClient(headerTimeout time.Duration) *http.Client {
-	return newClient(0, headerTimeout)
+	return newClient(0, headerTimeout, nil)
 }
 
-func newClient(timeout, headerTimeout time.Duration) *http.Client {
+// PinnedClient authenticates the peer by an operator-provisioned leaf public
+// key instead of platform CAs. TLS still verifies possession of the key in
+// the handshake, before HTTP headers or bodies can reach the server.
+func PinnedClient(timeout time.Duration, pin string) *http.Client {
+	return newClient(timeout, 0, &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: true, // VerifyConnection provides the pinned trust root.
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 {
+				return errors.New("pinned upstream did not present a certificate")
+			}
+			leaf := state.PeerCertificates[0]
+			digest := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
+			now := time.Now()
+			if hex.EncodeToString(digest[:]) != pin || now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+				return errors.New("pinned upstream certificate did not verify")
+			}
+			return nil
+		},
+	})
+}
+
+func newClient(timeout, headerTimeout time.Duration, tlsConfig *tls.Config) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
+	if tlsConfig != nil {
+		tr.TLSClientConfig = tlsConfig
+	}
 	if headerTimeout > 0 {
 		tr.ResponseHeaderTimeout = headerTimeout
 		tr.DisableCompression = true
@@ -167,7 +201,7 @@ func newClient(timeout, headerTimeout time.Duration) *http.Client {
 	}
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     outboundTransport{inner: tr},
+		Transport:     outboundTransport{inner: tr, requireTLS: tlsConfig != nil},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }

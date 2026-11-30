@@ -16,6 +16,14 @@ decision applies to the controlled local stand. [Closed review #113](https://git
 The earlier [v1.0.0-rc.1 acceptance report](https://github.com/burkostya/regate/releases/download/v1.0.0-rc.1/regate-v1-rc-892b6d3-acceptance.json)
 records the prerelease run on `892b6d3`.
 
+## Project MCP slots pilot
+
+Fixed project slots have a scoped registrar API, durable fenced leases,
+project client authorization and pinned HTTPS upstream identities. The local
+integration test exercises two SDK-backed MCP endpoints with independent
+persisted data and a fixed-port restart. Fleet and Open Ontologies deployment
+acceptance remains open. [Project slot contract](contracts/project-leases.md)
+
 ## v1.1.0 upstream publication
 
 The [v1.1.0 release](https://github.com/burkostya/regate/releases/tag/v1.1.0)

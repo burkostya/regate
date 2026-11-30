@@ -85,6 +85,7 @@ func stableHTTPRoute(path string) string {
     case path=="/": return "index"
     case path=="/mcp/admin": return "admin_mcp"
     case strings.HasPrefix(path,"/api/"): return "admin_api"
+    case strings.HasPrefix(path, projectLeasePrefix): return "project_registrar"
     case strings.HasPrefix(path,"/.well-known/oauth-protected-resource/"): return "oauth_metadata"
     case strings.HasPrefix(path,"/mcp/"): return "public_mcp"
     default: return "not_found"

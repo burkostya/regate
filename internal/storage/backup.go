@@ -33,7 +33,7 @@ type BackupManifest struct {
     SHA256 string `json:"sha256"`
 }
 
-const latestSQLiteVersion = 9
+const latestSQLiteVersion = 10
 
 // VerifyBackup inspects a standalone SQLite snapshot without ever calling
 // Store.New (which could run recovery/migrations). It refuses symlinks,
@@ -126,6 +126,16 @@ func VerifyBackup(path string) (BackupManifest, error) {
     if closeErr:=rows.Close();err==nil{err=closeErr}
     if err!=nil || manifest.Revisions==0{return BackupManifest{},ErrInvalidBackup}
     manifest.ActiveRevision=prior
+
+    if version >= 10 {
+        var orphanedLeases int
+        err = db.QueryRow(`SELECT COUNT(*) FROM project_leases leases
+            LEFT JOIN revisions ON revisions.id = leases.revision
+            WHERE revisions.id IS NULL`).Scan(&orphanedLeases)
+        if err != nil || orphanedLeases != 0 {
+            return BackupManifest{}, ErrInvalidBackup
+        }
+    }
 
     // Every current effect projection must reference the newest event for
     // that effect, with the same status. This is a durability invariant,

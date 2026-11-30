@@ -341,6 +341,20 @@ func (s *Store) initialize(bootstrap func() (string, string, error)) error {
         if _,err=tx.Exec("PRAGMA user_version=8");err!=nil{return err}
     }
     if err = s.initializeObservations(tx, version); err != nil { return err }
+    if version < 10 {
+        if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS project_leases (
+            project TEXT PRIMARY KEY,
+            revision TEXT NOT NULL REFERENCES revisions(id),
+            generation INTEGER NOT NULL CHECK (generation > 0),
+            instance TEXT NOT NULL,
+            expires_ns INTEGER NOT NULL CHECK (expires_ns >= 0)
+        ) WITHOUT ROWID`); err != nil {
+            return fmt.Errorf("SQLite v10 project lease migration: %w", err)
+        }
+        if _, err = tx.Exec("PRAGMA user_version=10"); err != nil {
+            return err
+        }
+    }
     // Refuse to open a modified or truncated historical audit chain.
     if err=verifyAuditTx(tx);err!=nil{return fmt.Errorf("audit integrity: %w",err)}
     var count int

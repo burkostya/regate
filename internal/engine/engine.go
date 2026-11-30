@@ -70,12 +70,17 @@ func (r *Runtime) connFor(ctx context.Context,cfg *config.Config,u config.Upstre
     return mcp.NewConnWithToken(u.URL,token,time.Duration(u.TimeoutMS)*time.Millisecond),nil
 }
 func (r *Runtime) conn(u config.Upstream) *mcp.Conn {
-	key := u.URL + "/" + u.AuthEnv
+	key := strings.Join([]string{u.URL, u.AuthEnv, u.TLSSPKISHA256, strconv.Itoa(u.TimeoutMS)}, "\x00")
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.connections[key]
 	if c == nil {
-		c = mcp.NewConn(u.URL, u.AuthEnv, time.Duration(u.TimeoutMS)*time.Millisecond)
+		timeout := time.Duration(u.TimeoutMS)*time.Millisecond
+		if u.TLSSPKISHA256 != "" {
+			c = mcp.NewPinnedConn(u.URL, u.AuthEnv, timeout, u.TLSSPKISHA256)
+		} else {
+			c = mcp.NewConn(u.URL, u.AuthEnv, timeout)
+		}
 		r.connections[key] = c
 	}
 	return c
@@ -286,8 +291,11 @@ func (r *Runtime) runTool(ctx context.Context, revision string, cfg *config.Conf
 	finish := func(status string, err error) {
 		out.Status = status
 		if err != nil {
-			out.Error = expr.RedactDiagnostic(err.Error())
-            if cfg.Surfaces[surface].OAuth!="" {out.Error="operation failed"}
+			if s.OAuth != "" || s.IsProjectSlot() {
+				out.Error = "operation failed"
+			} else {
+				out.Error = expr.RedactDiagnostic(err.Error())
+			}
 		}
 		if err != nil {
 			// Error observers are best-effort and cannot turn a rejected effect into success.

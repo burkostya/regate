@@ -34,6 +34,14 @@ func TestRestoredStateAcknowledgmentInvalidatesHistoricalWork(t *testing.T) {
 	effect:=Effect{ID:ID(),RunID:ID(),Node:"send",
 		Operation:"resource.write",Status:"unknown"}
 	if err:=source.Effect(effect);err!=nil{t.Fatal(err)}
+	revision, _, err := source.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := source.ChangeProjectLease(ctx, "project", revision.ID, "historical-instance", 0, AcquireProjectLease)
+	if err != nil || !lease.Active {
+		t.Fatalf("historical lease fixture: %+v %v", lease, err)
+	}
 	archive:=filepath.Join(t.TempDir(),"snapshot.sqlite")
 	original,err:=source.BackupVerified(archive)
 	if err!=nil{t.Fatal(err)}
@@ -76,6 +84,10 @@ func TestRestoredStateAcknowledgmentInvalidatesHistoricalWork(t *testing.T) {
 	if err!=nil{t.Fatal(err)}
 	defer reopened.Close()
 	if err:=reopened.AcquireExecutionLease();err!=nil{t.Fatal(err)}
+	restoredLease, err := reopened.ProjectLease(ctx, "project", revision.ID)
+	if err != nil || restoredLease.Active || restoredLease.Generation != lease.Generation {
+		t.Fatalf("historical lease still active or fence lost: %+v %v", restoredLease, err)
+	}
 	for _,task:=range []TaskRecord{busy,queued,delegated}{
 		record,err:=reopened.TaskGet(task.TaskID)
 		if err!=nil || record.Status!="failed"{
