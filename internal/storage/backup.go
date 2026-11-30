@@ -33,7 +33,7 @@ type BackupManifest struct {
     SHA256 string `json:"sha256"`
 }
 
-const latestSQLiteVersion = 10
+const latestSQLiteVersion = 11
 
 // VerifyBackup inspects a standalone SQLite snapshot without ever calling
 // Store.New (which could run recovery/migrations). It refuses symlinks,
@@ -133,6 +133,19 @@ func VerifyBackup(path string) (BackupManifest, error) {
             LEFT JOIN revisions ON revisions.id = leases.revision
             WHERE revisions.id IS NULL`).Scan(&orphanedLeases)
         if err != nil || orphanedLeases != 0 {
+            return BackupManifest{}, ErrInvalidBackup
+        }
+    }
+
+    if version >= 11 {
+        var orphanedRegistrations int
+        err = db.QueryRow(`SELECT
+            (SELECT COUNT(*) FROM project_registrations registrations
+                LEFT JOIN project_leases leases USING(project) WHERE leases.project IS NULL)
+            + (SELECT COUNT(*) FROM project_leases leases
+                LEFT JOIN project_registrations registrations USING(project)
+                WHERE instr(leases.project, '/') > 0 AND registrations.project IS NULL)`).Scan(&orphanedRegistrations)
+        if err != nil || orphanedRegistrations != 0 {
             return BackupManifest{}, ErrInvalidBackup
         }
     }

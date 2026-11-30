@@ -1,11 +1,84 @@
-# Fixed project MCP slots
+# Project MCP registration and leases
 
 An operator can delegate availability of a curated MCP surface to a local
 project supervisor. This pilot uses preallocated project IDs, HTTPS loopback
 ports, and pinned upstream server keys. Regate owns admission and the lease.
 The supervisor owns the process and the persistent graph.
 
-## Operator configuration
+## Automatic registration
+
+Configure one template for a namespace. A supervisor can register any valid
+project ID under it without editing or activating HCL for each project.
+
+```hcl
+upstream "local_graph_broker" {
+  url             = "https://127.0.0.1:13018/graphs"
+  tls_spki_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+  auth_env        = "ONTO_BROKER_TOKEN"
+}
+
+surface "workspace" {
+  path                = "/mcp/onto/workspace"
+  project_template    = true
+  registrar_token_env = "ONTO_REGISTRAR_TOKEN"
+
+  tool "query_graph" {
+    source    = "local_graph_broker.query_graph"
+    read_only = true
+  }
+
+  tool "update_graph" {
+    source = "local_graph_broker.update_graph"
+  }
+}
+```
+
+Replace the example TLS pin with the broker's SPKI SHA-256 digest. The template's
+base path is reserved. The broker serves Streamable HTTP MCP at
+`<broker-base>/<namespace>/<project-id>` and authenticates Regate with the
+dedicated upstream bearer. The registrar and broker each have a separate
+credential. The registrar authenticates only to the API of its configured
+namespace. Both namespace and project IDs are 1–63 ASCII characters, starting
+with a lowercase letter or digit and continuing with lowercase letters,
+digits or hyphens.
+
+Use `/registrar/v1/projects/<namespace>/<project-id>` with the namespace
+registrar bearer. A supervisor must associate the project ID with the intended
+persistent graph and wait for its broker route to become ready before
+acquiring a lease. An unknown ID returns generation 0 with `active: false`.
+All successful registrar responses include the origin-relative `mcp_path`.
+To acquire, use PUT and add `client_token_sha256` to the lease body:
+
+```json
+{
+  "generation": 0,
+  "instance": "89d32b1d6bac4af2a6affcc123aaa987",
+  "client_token_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+Generate each client bearer from 32 random bytes encoded as lowercase hex.
+Hash the resulting 64 ASCII characters with SHA-256 and encode that digest
+as lowercase hex. Keep the bearer in the supervisor's protected state. Give
+the same project's bearer and returned MCP URL to each authorized client.
+Regate persists only the digest and rejects a client bearer shared across
+registered projects. The first successful PUT creates the registration
+and lease atomically. Later acquisitions for that ID require the original
+digest. POST, DELETE, replay, renewal and lease expiry follow the fixed-slot
+protocol below. Releasing a lease keeps the registration.
+
+Regate derives the upstream URL from HCL and binds its URL and TLS pin to
+the registration. The registrar cannot propose a destination; changing the
+bound URL or pin makes reacquisition return HTTP 409. Regate journals writes
+against the concrete project URL. The broker must keep each route bound to
+its original persistent graph across process restarts. Clients send the
+project bearer to Regate; the broker receives only Regate's upstream bearer.
+Templates expose synchronous, curated direct tools. Live calls require the
+registered MCP route. Automatic read-back and compensation that refer to the
+template's bare upstream URL cannot match a registered project's journal
+entry.
+
+## Fixed slot configuration
 
 Put the slot in the operator's HCL, for example in Fleet's deployment-owned
 `--static-config` fragment. Repeat the blocks for each pilot project with

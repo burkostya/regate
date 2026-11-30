@@ -355,6 +355,18 @@ func (s *Store) initialize(bootstrap func() (string, string, error)) error {
             return err
         }
     }
+    if version < 11 {
+        if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS project_registrations (
+            project TEXT PRIMARY KEY,
+            client_sha256 TEXT NOT NULL UNIQUE CHECK(length(client_sha256) = 64),
+            backend_sha256 TEXT NOT NULL CHECK(length(backend_sha256) = 64)
+        ) WITHOUT ROWID`); err != nil {
+            return fmt.Errorf("SQLite v11 project registration migration: %w", err)
+        }
+        if _, err = tx.Exec("PRAGMA user_version=11"); err != nil {
+            return err
+        }
+    }
     // Refuse to open a modified or truncated historical audit chain.
     if err=verifyAuditTx(tx);err!=nil{return fmt.Errorf("audit integrity: %w",err)}
     var count int

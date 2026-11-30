@@ -59,6 +59,12 @@ type Conn struct {
 	version     string
 }
 
+// AtEndpoint shares the HTTP transport and its credentials with another path
+// on the same trusted server. MCP negotiation remains local to the new endpoint.
+func (c *Conn) AtEndpoint(endpoint string) *Conn {
+	return &Conn{URL: endpoint, AuthEnv: c.AuthEnv, Timeout: c.Timeout, Client: c.Client}
+}
+
 func NewConn(endpoint, tokenEnv string, timeout time.Duration) *Conn {
 	return connWithClient(endpoint, tokenEnv, timeout, netguard.Client(timeout), false)
 }

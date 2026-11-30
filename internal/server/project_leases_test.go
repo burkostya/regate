@@ -242,6 +242,17 @@ func projectTestSession(t *testing.T, ctx context.Context, endpoint, token strin
 
 func projectTestBackend(t *testing.T, address string, certificate tls.Certificate, graphFile, token string) *httptest.Server {
 	t.Helper()
+	handler := projectTestGraphHandler(graphFile)
+	return projectTestTLS(t, address, certificate, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/mcp" || bearer(r) != token {
+			http.Error(w, "invalid upstream request", http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+}
+
+func projectTestGraphHandler(graphFile string) http.Handler {
 	server := sdk.NewServer(&sdk.Implementation{Name: "project-backend"}, nil)
 	type writeArgs struct {
 		Value string `json:"value"`
@@ -256,15 +267,8 @@ func projectTestBackend(t *testing.T, address string, certificate tls.Certificat
 		}
 		return projectTestText(string(data)), nil, err
 	})
-	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server },
+	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server },
 		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	return projectTestTLS(t, address, certificate, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/mcp" || bearer(r) != token {
-			http.Error(w, "invalid upstream request", http.StatusUnauthorized)
-			return
-		}
-		handler.ServeHTTP(w, r)
-	}))
 }
 
 func projectTestText(value string) *sdk.CallToolResult {

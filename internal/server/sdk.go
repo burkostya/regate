@@ -105,7 +105,20 @@ func (m *inboundMCP) publish(next map[string]*inboundEndpoint) {
 func (m *inboundMCP) handle(s *Service, w http.ResponseWriter, r *http.Request, admin bool) {
     m.mu.RLock()
     ep := m.admin
-    if !admin { ep = m.public[r.URL.Path] }
+    projectID := ""
+    if !admin {
+        ep = m.public[r.URL.Path]
+        if ep == nil && strings.HasPrefix(r.URL.Path, config.ProjectMCPPrefix) &&
+            r.URL.EscapedPath() == r.URL.Path {
+            namespace, id, ok := projectPathIDs(strings.TrimPrefix(r.URL.Path, config.ProjectMCPPrefix))
+            if ok {
+                candidate := m.public[config.ProjectMCPPrefix+namespace]
+                if candidate != nil && candidate.config.Surfaces[candidate.surface].ProjectTemplate {
+                    ep, projectID = candidate, id
+                }
+            }
+        }
+    }
     m.mu.RUnlock()
     if ep == nil {
         http.NotFound(w, r)
@@ -116,10 +129,18 @@ func (m *inboundMCP) handle(s *Service, w http.ResponseWriter, r *http.Request, 
         return
     }
     surface := ep.surface
-    project := false
-    if !admin {
-        slot := ep.config.Surfaces[surface]
-        project = slot.IsProjectSlot()
+    slot := ep.config.Surfaces[surface]
+    project := !admin && slot.IsProjectSlot()
+    if project && slot.ProjectTemplate {
+        if projectID == "" {
+            http.NotFound(w, r)
+            return
+        }
+        r = s.authorizeRegisteredProject(w, r, ep, projectID)
+        if r == nil {
+            return
+        }
+    } else if !admin {
         if project && slot.Path != r.URL.EscapedPath() {
             http.NotFound(w, r)
             return
@@ -348,12 +369,13 @@ func newInboundEndpoint(s *Service, cfg *config.Config, revision *string, surfac
                 if err:=identity.RequireScopes(ctx,tool.RequiredScopes);err!=nil {
                     return sdkToolError(err),nil
                 }
+                executionConfig := projectExecutionConfig(ctx, cfg)
                 var out engine.Outcome
                 if run, ok := ctx.Value(observedRunKey{}).(*observedRun); ok {
-                    out, err = s.Engine.RunObserved(ctx, *revision, cfg, surface, name, args, run.id)
+                    out, err = s.Engine.RunObserved(ctx, *revision, executionConfig, surface, name, args, run.id)
                     run.suspended = out.Status == "suspended"
                 } else {
-                    out, err = s.Engine.Run(ctx, *revision, cfg, surface, name, args, false)
+                    out, err = s.Engine.Run(ctx, *revision, executionConfig, surface, name, args, false)
                 }
                 result := outcomeResult(out, err)
                 if (ep.verifier != nil || project) && err != nil {

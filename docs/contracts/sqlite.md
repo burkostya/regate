@@ -1,4 +1,4 @@
-# Regate SQLite durability contract (schema version 9)
+# Regate SQLite durability contract (schema version 11)
 
 SQLite is the authoritative on-disk store for revisions, active selection,
 drafts, graph layouts, MCP task records, suspended run checkpoints, execution
@@ -16,6 +16,13 @@ Schema v9 adds opt-in tool call observations and a random HMAC key for
 session grouping. The live journal retains at most 30 days and 100,000
 observations. Same-state restarts and online backups preserve the grouping
 key. [Observation contract](derive-rules.md)
+
+Schema v10 stores project lease generations and deadlines. Schema v11 adds
+a durable client bearer digest and broker identity per registered project.
+An initial registration and its first lease commit in the same transaction.
+Backups preserve the registrations. Acknowledging a restore invalidates the
+leases while retaining the existing project identities and generations.
+[Project registration contract](project-leases.md)
 
 ## Execution leadership and fencing
 

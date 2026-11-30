@@ -54,6 +54,7 @@ type Upstream struct {
     OAuthScopes []string `json:"oauth_scopes,omitempty"`
 	ToolSchemaPins map[string]string `json:"tool_schema_pins,omitempty"`
 	TLSSPKISHA256 string `json:"tls_spki_sha256,omitempty"`
+	ProjectBrokerURL string `json:"-"` // Runtime-only transport reuse for registered routes.
 }
 type Hook struct {
 	Name      string `json:"name"`
@@ -113,6 +114,7 @@ type Surface struct {
 	DeriveSessionHeaders []string `json:"derive_session_headers,omitempty"`
 	DeriveSessionMetaKeys []string `json:"derive_session_meta_keys,omitempty"`
 	RegistrarTokenEnv string `json:"registrar_token_env,omitempty"`
+	ProjectTemplate bool `json:"project_template,omitempty"`
 	Name      string     `json:"name"`
 	Path      string     `json:"path"`
 	Upstream       string     `json:"upstream,omitempty"`
@@ -315,6 +317,7 @@ func Decode(src string) (*Config, error) {
 		case "surface":
 			s := Surface{Name:name,Path:b.String("path"),OAuth:b.String("oauth"),RequiredScopes:stringList(b.Attrs["required_scopes"])}
 			s.RegistrarTokenEnv = b.String("registrar_token_env")
+			s.ProjectTemplate = b.Bool("project_template", false)
 			s.Upstream = b.String("upstream")
 			s.Auth = b.String("auth")
 			s.DeriveRules = b.Bool("derive_rules", false)

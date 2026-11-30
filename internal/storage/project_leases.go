@@ -53,6 +53,11 @@ const (
 )
 
 func (s *Store) ChangeProjectLease(ctx context.Context, project, revision, instance string, generation int64, action ProjectLeaseAction) (ProjectLease, error) {
+	return s.changeProjectLease(ctx, project, revision, instance, generation, action, nil)
+}
+
+func (s *Store) changeProjectLease(ctx context.Context, project, revision, instance string, generation int64,
+	action ProjectLeaseAction, registration *ProjectRegistration) (ProjectLease, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ProjectLease{}, err
@@ -60,6 +65,11 @@ func (s *Store) ChangeProjectLease(ctx context.Context, project, revision, insta
 	defer tx.Rollback()
 	if err := s.checkExecutionLeaseTx(tx); err != nil {
 		return ProjectLease{}, err
+	}
+	if registration != nil {
+		if err := bindProjectRegistration(ctx, tx, project, *registration, action); err != nil {
+			return ProjectLease{}, err
+		}
 	}
 	lease, err := scanProjectLease(tx.QueryRowContext(ctx, projectLeaseQuery, project), revision)
 	if err != nil {

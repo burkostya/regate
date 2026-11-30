@@ -188,12 +188,15 @@ object per interceptor and scope it to a `surface` when only that surface
 should receive the rule. Use optional CEL `input` to project a hook or
 policy payload. See [stages and trust rules](hooks.md#resource-and-prompt-interceptors).
 
-### Fixed project MCP slots
+### Project MCP registration and leases
 
 Use `registrar_token_env` on a curated project surface to require a live
 per-project lease. A slot binds to a fixed HTTPS loopback upstream with
 `tls_spki_sha256` and independent client and registrar authorization.
-[Project slot configuration and protocol](project-leases.md)
+Use `project_template = true` to reserve a namespace for automatic
+registration and route its projects through one pinned broker. Registered
+projects receive separate bearer credentials and fenced leases.
+[Project configuration and registrar protocol](project-leases.md)
 
 ### Pinning an upstream MCP tool schema
 

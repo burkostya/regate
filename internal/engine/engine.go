@@ -70,6 +70,12 @@ func (r *Runtime) connFor(ctx context.Context,cfg *config.Config,u config.Upstre
     return mcp.NewConnWithToken(u.URL,token,time.Duration(u.TimeoutMS)*time.Millisecond),nil
 }
 func (r *Runtime) conn(u config.Upstream) *mcp.Conn {
+	if u.ProjectBrokerURL != "" {
+		endpoint := u.URL
+		u.URL = u.ProjectBrokerURL
+		u.ProjectBrokerURL = ""
+		return r.conn(u).AtEndpoint(endpoint)
+	}
 	key := strings.Join([]string{u.URL, u.AuthEnv, u.TLSSPKISHA256, strconv.Itoa(u.TimeoutMS)}, "\x00")
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -265,6 +271,12 @@ func (r *Runtime) runTool(ctx context.Context, revision string, cfg *config.Conf
 	tool, found := s.FindTool(toolName)
 	if !found {
 		return out, fmt.Errorf("tool not found")
+	}
+	if s.ProjectTemplate && !dry {
+		upstream, _, _ := strings.Cut(tool.Source, ".")
+		if cfg.Upstreams[upstream].ProjectBrokerURL == "" {
+			return out, fmt.Errorf("a registered project route is required")
+		}
 	}
     if r.Store!=nil {
         if err:=r.Store.RequireExecutionLeader(ctx);err!=nil{return out,err}

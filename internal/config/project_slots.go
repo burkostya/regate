@@ -31,6 +31,9 @@ func (c *Config) validateProjectSlots() error {
 	ports := map[string]bool{}
 	pins := map[string]bool{}
 	for name, surface := range c.Surfaces {
+		if surface.ProjectTemplate && !surface.IsProjectSlot() {
+			return fmt.Errorf("surface %s: project template requires registrar_token_env", name)
+		}
 		if !surface.IsProjectSlot() {
 			continue
 		}
@@ -40,7 +43,16 @@ func (c *Config) validateProjectSlots() error {
 		if surface.Upstream != "" || surface.DeriveRules {
 			return fmt.Errorf("surface %s: project slots require a curated tool catalog", name)
 		}
-		if surface.OAuth == "" {
+		if surface.ProjectTemplate {
+			if surface.Auth != "" || surface.BearerTokenEnv != "" || surface.OAuth != "" || len(surface.RequiredScopes) != 0 {
+				return fmt.Errorf("surface %s: project template uses a registered per-project bearer", name)
+			}
+			for _, other := range c.Surfaces {
+				if strings.HasPrefix(other.Path, surface.Path+"/") {
+					return fmt.Errorf("surface %s: path overlaps project template %s", other.Name, name)
+				}
+			}
+		} else if surface.OAuth == "" {
 			if surface.Auth != "bearer" || surface.BearerTokenEnv == "" {
 				return fmt.Errorf("surface %s: project slot requires bearer authorization or oauth", name)
 			}
@@ -53,6 +65,9 @@ func (c *Config) validateProjectSlots() error {
 		upstreamName, _, _ := strings.Cut(surface.Tools[0].Source, ".")
 		for _, tool := range surface.Tools {
 			source, _, ok := strings.Cut(tool.Source, ".")
+			if surface.ProjectTemplate && len(tool.RequiredScopes) != 0 {
+				return fmt.Errorf("surface %s: project template tools cannot require OAuth scopes", name)
+			}
 			if !ok || source != upstreamName || tool.Pipeline != "" {
 				return fmt.Errorf("surface %s: project tools must use the same direct upstream", name)
 			}
@@ -78,6 +93,23 @@ func (c *Config) validateProjectSlots() error {
 		}
 	}
 	return nil
+}
+
+// ProjectUpstream derives a stable broker endpoint from operator-owned HCL.
+// The project ID never supplies a network address or a TLS identity.
+func (c *Config) ProjectUpstream(template Surface, project string) (Upstream, error) {
+	if !template.ProjectTemplate || len(template.Tools) == 0 || !ValidProjectID(project) {
+		return Upstream{}, fmt.Errorf("invalid project route")
+	}
+	upstreamName, _, _ := strings.Cut(template.Tools[0].Source, ".")
+	upstream := c.Upstreams[upstreamName]
+	endpoint, err := url.JoinPath(upstream.URL, template.Name, project)
+	if err != nil {
+		return Upstream{}, err
+	}
+	upstream.ProjectBrokerURL = upstream.URL
+	upstream.URL = endpoint
+	return upstream, nil
 }
 
 func validPinnedLoopback(upstream Upstream) bool {

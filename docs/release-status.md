@@ -24,6 +24,12 @@ integration test exercises two SDK-backed MCP endpoints with independent
 persisted data and a fixed-port restart. Fleet and Open Ontologies deployment
 acceptance remains open. [Project slot contract](contracts/project-leases.md)
 
+Regate also supports template-based project registration with independent
+project bearers and one pinned broker per namespace. The integration test
+registers two project IDs at runtime, exercises concurrent writes and two
+clients on the same graph, and reopens persistent state. The Fleet broker
+and `onto` command are outstanding. [Automatic registration protocol](contracts/project-leases.md#automatic-registration)
+
 ## v1.1.0 upstream publication
 
 The [v1.1.0 release](https://github.com/burkostya/regate/releases/tag/v1.1.0)
