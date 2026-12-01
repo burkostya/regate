@@ -46,6 +46,24 @@ schema pins, masking, interceptors and effect journal. A published upstream
 surface cannot mix in local tools, resources or prompts. The proxy emits
 transport diagnostics without recording MCP messages or credentials.
 
+### Upstream-owned tasks
+
+A published stateless MCP endpoint can expose the [MCP Tasks extension](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks)
+when both the client and upstream support it. The upstream advertises the extension, issues
+the task ID, and retains the task and its result. Regate forwards the
+client's capability, the task response, and polling requests with
+`Mcp-Name` set by the client to the task ID. A client can keep polling the
+same ID through a fresh gateway if the route still reaches the same
+upstream task store. Curated tools use Regate's own execution and task
+lifecycle.
+
+If the start response is lost, the gateway returns an unknown outcome.
+When the provider documents durable idempotency, the client can recover
+the handle using the same operation key and arguments. Task IDs and
+provider idempotency keys have separate lifecycles. The gateway forwards
+each wire protocol as supplied. The experimental `2025-11-25` Tasks
+protocol and the `2026-07-28` extension require matching peers.
+
 ### Session loss and recovery
 
 For stateful Streamable HTTP, Regate maps a client-facing session ID to the

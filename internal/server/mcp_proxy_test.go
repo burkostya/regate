@@ -408,6 +408,129 @@ func TestPublishedMCPStatelessEndpointPreservesClientProtocol(t *testing.T) {
 	}
 }
 
+func TestPublishedMCPTasksSurviveLostStartResponse(t *testing.T) {
+	const version = "2026-07-28"
+	const tool = "run_job_async"
+	const taskID = "jenkins-task-41"
+	const extension = "io.modelcontextprotocol/tasks"
+	const timestamps = `"createdAt":"2026-11-30T10:00:00Z","lastUpdatedAt":"2026-11-30T10:00:00Z","ttlMs":60000,"pollIntervalMs":2000`
+	var starts atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var message struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				Name      string            `json:"name"`
+				TaskID    string            `json:"taskId"`
+				Arguments map[string]string `json:"arguments"`
+				Meta      struct {
+					Version      string `json:"io.modelcontextprotocol/protocolVersion"`
+					Capabilities struct {
+						Extensions map[string]json.RawMessage `json:"extensions"`
+					} `json:"io.modelcontextprotocol/clientCapabilities"`
+				} `json:"_meta"`
+			} `json:"params"`
+		}
+		if json.NewDecoder(r.Body).Decode(&message) != nil || r.Method != http.MethodPost ||
+			r.Header.Get("Mcp-Protocol-Version") != version || message.Params.Meta.Version != version ||
+			r.Header.Get("Mcp-Method") != message.Method || r.Header.Get(proxySessionHeader) != "" {
+			t.Error("invalid stateless MCP request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		name := r.Header.Get("Mcp-Name")
+		switch message.Method {
+		case "server/discover":
+			proxyTestRPC(w, message.ID, `{"resultType":"complete","supportedVersions":["2026-07-28"],"serverInfo":{"name":"fake-jenkins","version":"1"},"capabilities":{"tools":{},"extensions":{"io.modelcontextprotocol/tasks":{}}}}`)
+		case "tools/call":
+			if name != tool || message.Params.Name != tool || message.Params.Arguments["idempotency_key"] != "operation-41" ||
+				message.Params.Arguments["job_path"] != "team/job" || message.Params.Meta.Capabilities.Extensions[extension] == nil {
+				t.Error("task start arguments or capability were changed")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if starts.Add(1) == 1 {
+				// The fixture admits the operation and loses the reply. A later
+				// explicit call with the same key returns the admitted task.
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				_ = conn.Close()
+				return
+			}
+			proxyTestRPC(w, message.ID, fmt.Sprintf(`{"resultType":"task","taskId":%q,"status":"working",%s}`, taskID, timestamps))
+		case "tasks/get":
+			if name != taskID || message.Params.TaskID != taskID || message.Params.Meta.Capabilities.Extensions[extension] == nil {
+				t.Error("task poll routing or capability was changed")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			proxyTestRPC(w, message.ID, fmt.Sprintf(`{"resultType":"complete","taskId":%q,"status":"completed",%s,"result":{"resultType":"complete","content":[],"structuredContent":{"queue_id":41,"build_number":7}}}`, taskID, timestamps))
+		default:
+			t.Errorf("unexpected upstream method %q", message.Method)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	source := proxyTestConfig(upstream.URL)
+	_, gateway := proxyTestGateway(t, source)
+	endpoint := gateway.URL + "/mcp/edge"
+	meta := map[string]any{
+		"io.modelcontextprotocol/protocolVersion": version,
+		"io.modelcontextprotocol/clientCapabilities": map[string]any{
+			"extensions": map[string]any{extension: map[string]any{}},
+		},
+	}
+	code, discovered := conformancePost(t, endpoint, "", version, "server/discover", "", map[string]any{"_meta": meta})
+	if code != http.StatusOK || !strings.Contains(fmt.Sprint(discovered["result"]), extension) {
+		t.Fatalf("Tasks discovery through gateway: HTTP %d %v", code, discovered)
+	}
+	params := map[string]any{
+		"_meta": meta, "name": tool,
+		"arguments": map[string]string{"job_path": "team/job", "idempotency_key": "operation-41"},
+	}
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 40, "method": "tools/call", "params": params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint, strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Mcp-Protocol-Version", version)
+	req.Header.Set("Mcp-Method", "tools/call")
+	req.Header.Set("Mcp-Name", tool)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusBadGateway || !strings.Contains(string(response), "outcome is unknown") || starts.Load() != 1 {
+		t.Fatalf("lost reply: HTTP %d %q, upstream starts %d, read error %v", resp.StatusCode, response, starts.Load(), err)
+	}
+	code, started := conformancePost(t, endpoint, "", version, "tools/call", tool, params)
+	created, _ := started["result"].(map[string]any)
+	if code != http.StatusOK || created["resultType"] != "task" || created["taskId"] != taskID {
+		t.Fatalf("recover task handle: HTTP %d %v", code, started)
+	}
+	gateway.Close()
+	_, restarted := proxyTestGateway(t, source)
+	code, polled := conformancePost(t, restarted.URL+"/mcp/edge", "", version, "tasks/get", taskID,
+		map[string]any{"_meta": meta, "taskId": created["taskId"]})
+	task, _ := polled["result"].(map[string]any)
+	result, _ := task["result"].(map[string]any)
+	evidence, _ := result["structuredContent"].(map[string]any)
+	if code != http.StatusOK || task["resultType"] != "complete" || task["taskId"] != taskID || task["status"] != "completed" ||
+		evidence["queue_id"] != float64(41) || evidence["build_number"] != float64(7) || starts.Load() != 2 {
+		t.Fatalf("poll through fresh gateway: HTTP %d %v, upstream starts %d", code, polled, starts.Load())
+	}
+}
+
 func TestPublishedMCPClientMigrationOnlyChangesURL(t *testing.T) {
 	provider := sdk.NewServer(&sdk.Implementation{Name: "original", Version: "1"},
 		&sdk.ServerOptions{SupportedProtocolVersions: []string{"2025-11-25"}})
