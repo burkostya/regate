@@ -237,6 +237,7 @@ The issue status in each entry reflects that milestone.
 - Schema v2 adds an exclusive execution lease with expiry, heartbeat and monotonically increasing epoch. The Regate MCP service refuses to start as a second live leader for the same state directory; new epoch promotion and abandoned-record recovery commit atomically.
 - An observer may inspect SQLite but cannot mark a live leader's tasks/effects interrupted, and cannot dispatch external effects while that leader's lease is active. Old workers lose the right to perform new actions after fencing/takeover.
 - Startup migration from SQLite schema v1 is tested; CLI releases the lease on normal and fatal paths. Outstanding v1 requirements include remote-effect fencing/idempotency, durable OAuth capability grants and full reconciliation adapters.
+- Lease heartbeat failure now triggers a fenced shutdown and nonzero CLI exit so a service supervisor can restart Regate. The local subprocess test forces expiry, checks the successor epoch and health, then verifies an existing MCP client can still invoke a composed read without reinitializing and an uncertain write was not replayed. This does not make upstream writes revocable or preserve stateful proxy sessions across process restarts.
 
 #### Positive-only MCP read-back milestone (PR #24)
 

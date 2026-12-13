@@ -359,7 +359,12 @@ func newInboundEndpoint(s *Service, cfg *config.Config, revision *string, surfac
         for _, tool := range surf.Tools {
             schema := tool.InputSchema
             if schema == nil { schema = map[string]any{"type":"object", "additionalProperties":true} }
-            desc := &sdk.Tool{Name:tool.Name, Description:tool.Description, InputSchema:schema, OutputSchema:tool.OutputSchema}
+            desc := &sdk.Tool{Name: tool.Name, Description: tool.Description, InputSchema: schema}
+            // OutputSchema is an interface in the SDK: assigning a typed nil
+            // map would emit JSON null instead of omitting the optional field.
+            if tool.OutputSchema != nil {
+                desc.OutputSchema = tool.OutputSchema
+            }
             name := tool.Name
             handler := func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
                 args, err := sdkArgs(req.Params.Arguments)

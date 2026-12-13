@@ -90,6 +90,7 @@ type Store struct {
     leaseOwner string
     leaseEpoch int64
     leaseLost bool
+    leaseFailure context.Context
     leaseStop chan struct{}
     leaseDone chan struct{}
     grantKeys *GrantKeyRing

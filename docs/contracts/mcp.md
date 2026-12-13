@@ -215,9 +215,16 @@ This is not a substitute for production OAuth, issuer/audience/scope checks
 (issue #6), full task/skill cross-process interoperability, stress/fault tests
 and independent external-server conformance (issue #9).
 
-Public and administrative MCP HTTP requests are stateless. Clients can send
-new requests once Regate is listening again, using the same endpoint and
-credentials. After an abrupt exit, the previous SQLite execution lease can
+Composed `tools/list` responses omit the optional `outputSchema` for tools
+that do not declare one; they do not serialize it as `null`.
+
+Composed public surfaces and administrative MCP HTTP requests are stateless.
+Clients can send new requests once Regate is listening again, using the same
+endpoint and credentials. A published proxy with a stateful upstream keeps
+its session bindings in memory: an old session ID receives HTTP 404 before
+dispatch, and the client must initialize a new session. Requests interrupted
+by process loss may have an uncertain outcome and must not be blindly retried.
+After an abrupt exit, the previous SQLite execution lease can
 remain active for up to 30 seconds. Starting Regate with `-wait-for-leader`
 lets it wait for the lease on the same state directory.
 An existing SSE connection closes when Regate stops. Clients must open a

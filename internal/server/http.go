@@ -462,18 +462,48 @@ func (s *Service) Serve(ctx context.Context, addr string) error {
 		return err
 	}
 	defer listener.Close()
-    if s.observability != nil && s.observability.exporter != nil {
-        go s.observability.exporter.run(ctx)
-    }
-	httpSrv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 75 * time.Second}
+	leaseFailure := s.Store.ExecutionLeaseFailure()
+	if cause := context.Cause(leaseFailure); cause != nil {
+		return cause
+	}
+	serveCtx, cancelServing := context.WithCancel(ctx)
+	defer cancelServing()
+	if s.observability != nil && s.observability.exporter != nil {
+		go s.observability.exporter.run(serveCtx)
+	}
+	// Let ordinary SIGTERM drain requests, but cancel active work on lease
+	// loss. Canceling a request does not establish that its write failed.
+	requestCtx, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelRequests()
+	httpSrv := &http.Server{
+		Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 75 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return requestCtx },
+	}
+	shutdownDone := make(chan struct{})
 	go func() {
-		<-ctx.Done()
+		defer close(shutdownDone)
+		select {
+		case <-serveCtx.Done():
+		case <-leaseFailure.Done():
+		}
+		if leaseFailure.Err() != nil {
+			cancelRequests()
+		}
 		shutCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		_ = httpSrv.Shutdown(shutCtx)
+		if err := httpSrv.Shutdown(shutCtx); err != nil {
+			_ = httpSrv.Close()
+		}
 	}()
 	log.Printf("regate listening on %s", listener.Addr())
 	e := httpSrv.Serve(listener)
+	cancelServing()
+	// Serve stops accepting before Shutdown finishes. Do not close the
+	// store (and release its lease) while the server is still draining.
+	<-shutdownDone
+	if cause := context.Cause(leaseFailure); cause != nil {
+		return cause
+	}
 	if errors.Is(e, http.ErrServerClosed) {
 		return nil
 	}

@@ -160,8 +160,14 @@ func TestEndToEndMCP(t *testing.T) {
 	resp = jsonPost(t, server.URL+"/mcp/support", "", map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}})
 	list := decode(t, resp)
 	result := list["result"].(map[string]any)
-	if len(result["tools"].([]any)) != 2 {
+	tools := result["tools"].([]any)
+	if len(tools) != 2 {
 		t.Fatalf("expected 2 tools, got %+v", result)
+	}
+	for _, tool := range tools {
+		if _, present := tool.(map[string]any)["outputSchema"]; present {
+			t.Fatalf("undeclared outputSchema must be omitted from tools/list: %v", tool)
+		}
 	}
 	payload := map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": map[string]any{"name": "summarize_customer", "arguments": map[string]any{"customer_id": "C123"}}}
 	data := decode(t, jsonPost(t, server.URL+"/mcp/support", "", payload))
