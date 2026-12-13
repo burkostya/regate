@@ -147,7 +147,8 @@ func main() {
 	}
 	log.Println(fmt.Sprintf("Regate config loaded: %s", srv.DebugConfig()))
 	if e = srv.Serve(ctx, addr); e != nil {
-        _=srv.Store.Close()
-		log.Fatal(e)
+		log.Print(e)
+		_ = srv.Store.Close()
+		os.Exit(1)
 	}
 }

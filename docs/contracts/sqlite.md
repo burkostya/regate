@@ -30,9 +30,10 @@ Schema v2 adds an `execution_leases` table. A running Regate service must
 acquire the single `default` lease before exposing MCP endpoints. An
 independent process opening the same state directory cannot become execution
 leader while that lease is alive; it may inspect stored state but cannot
-dispatch external writes. Leases have a 30-second deadline renewed every
-5 seconds. Promotion after expiry increments the expired lease's `epoch`.
-Regate fences late heartbeats and stale `Close` calls by owner and epoch.
+dispatch external writes. Leases have a 30-second wall-clock deadline, renewed
+by a heartbeat every 5 seconds. Promotion increments the previous lease's
+`epoch`, including after a graceful release. Regate fences late heartbeats
+and stale `Close` calls by owner and epoch.
 An expired or replaced worker cannot publish a revision or admit a new
 external effect.
 
@@ -44,14 +45,21 @@ abandoned `dispatching`/ `working` records share **one SQL transaction**:
 this also covers observers that opened the database before the prior lease
 expired. No task is automatically replayed after takeover.
 The CLI releases leadership on graceful shutdown and on fatal validation
-paths after startup.
+paths after startup. If a heartbeat cannot confirm leadership (for example,
+after host suspend beyond the deadline), Regate fences execution, cancels
+active HTTP and queued work, and stops listening. The CLI logs a sanitized
+failure reason with the epoch and exits nonzero. Run it under a supervisor
+configured to restart on failure (the NixOS module already does this).
+An in-flight write canceled at shutdown may still have reached the upstream;
+recovery must not replay it.
 
 Start a same-host standby with `regate -wait-for-leader`, the same SQLite
 state directory and security settings, and a distinct listen address.
 While the primary owns its lease, the standby leaves its HTTP socket
 closed. At promotion it reads the latest active revision from SQLite
 and starts accepting connections. A reverse proxy can use `/healthz`,
-which returns HTTP 503 after loss of leadership. After a hard kill, the
+which returns HTTP 503 while the endpoint is reachable but leadership is
+lost; it becomes unreachable once Regate stops listening. After a hard kill, the
 standby waits for the remaining lease lifetime before promotion. Route
 new traffic after the health check succeeds and disable proxy retries for
 MCP POST requests. Streaming clients must reconnect after a process loss.

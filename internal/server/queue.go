@@ -140,7 +140,8 @@ func (s *Service) failClaimedQueuedTask(id string) {
 // outbound effect checks SQLite state, avoiding post-cancel dispatch.
 func (s *Service) executeClaimedQueuedTask(task storage.TaskRecord,
     args map[string]any,cfg *config.Config) {
-    ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second)
+    leaseFailure := s.Store.ExecutionLeaseFailure()
+    ctx,cancel:=context.WithTimeout(leaseFailure,90*time.Second)
     ctx=engine.WithQueuedTaskExecution(ctx,task.TaskID,task.OwnerDigest)
     running.Store(task.TaskID,context.CancelFunc(cancel))
     go func() {
@@ -150,6 +151,10 @@ func (s *Service) executeClaimedQueuedTask(task storage.TaskRecord,
         out,err:=s.runTaskTool(ctx,cfg,task,args)
         s.tasksMu.Lock()
         defer s.tasksMu.Unlock()
+        if leaseFailure.Err() != nil {
+            // Leave interrupted tasks for the new leader's recovery.
+            return
+        }
         current,e:=s.Store.TaskGet(task.TaskID)
         if e!=nil || current.Status!="working" {return}
         current.RunID=out.RunID
