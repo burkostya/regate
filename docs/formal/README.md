@@ -28,7 +28,19 @@ against **finite** safety models (with two- and three-branch configurations):
   worker crash during a claimed answer, and publication only after every
   leaf is durably answered.
 
-Run locally with a Java 11+ runtime and the pinned release's `tla2tools.jar`:
+On Linux, use Java 21 (as in CI) and download the same pinned `tla2tools.jar`
+from the repository root:
+
+```sh
+bash scripts/download-tlc.sh /path/to/tla2tools.jar
+```
+
+The downloader uses the fixed [TLA+ Tools v1.7.4 release](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4),
+not `v1.8.0` or `rolling`, whose tags and assets are replaced by
+[upstream CI](https://github.com/tlaplus/tlaplus/blob/7c00e6c4f31e587b17fdd8a9a619ddd150d2bd6e/.github/workflows/main.yml#L199-L210).
+It checks the pinned SHA-256 before installing the JAR, so a deleted or
+replaced asset fails the check. When updating the pin, verify the upstream
+build and asset digest and rerun every configuration below.
 
 ```sh
 cd docs/formal
