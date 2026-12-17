@@ -14,12 +14,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Download and verify pinned TLC 1.8.0
-        run: |
-          curl --fail --location --show-error --silent --retry 3 \
-            -o /tmp/tla2tools.jar \
-            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-          echo 'fdffef247f563ef6edbfd44958d2a82db79e7564e07cb673262d896353fa6713  /tmp/tla2tools.jar' | sha256sum --check -
+      - name: Download and verify the pinned TLC release asset
+        run: bash scripts/download-tlc.sh /tmp/tla2tools.jar
       - name: Exhaustive bounded effect lifecycle safety
         working-directory: docs/formal
         run: java -XX:+UseParallelGC -jar /tmp/tla2tools.jar -workers 1 -deadlock -config EffectLifecycle.cfg EffectLifecycle.tla
